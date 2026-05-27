@@ -6,73 +6,70 @@
 ![Groq](https://img.shields.io/badge/Groq-Llama3.3-orange)
 ![ChromaDB](https://img.shields.io/badge/ChromaDB-vector_store-red)
 
-A production-grade Retrieval-Augmented Generation system that **critiques its own output and self-heals**. Unlike standard RAG pipelines, this system uses a LangGraph critic agent to detect hallucinations and reformulate queries when answers aren't grounded in the source documents.
+A production-grade RAG system that **critiques its own output and self-heals**. Unlike standard RAG pipelines, this system uses a LangGraph critic agent to detect hallucinations and automatically reformulate queries when answers aren't grounded in the source documents.
 
 ---
 
-## ✨ What Makes This Different
+## What Makes This Different
 
 Standard RAG: `retrieve → generate → return`
 
-This system: `retrieve → generate → critique → reformulate → retry → return`
+Self-Healing RAG: `retrieve → generate → critique → reformulate → retry → return`
 
-The critic agent evaluates every answer asking:
+The critic agent evaluates every answer:
 - Is this answer actually supported by the retrieved chunks?
 - Did the model hallucinate anything not in the documents?
 - Is the answer specific enough to be useful?
 
-If the answer fails critique — the query is automatically reformulated and retried (max 2 times). If it still fails, the system gracefully responds with "I don't have enough information" instead of hallucinating.
+If the answer fails — the query is automatically reformulated and retried (max 2 times). If it still fails, the system gracefully responds with "I don't have enough information" instead of hallucinating.
 
 ---
 
-## 🏗️ Architecture
+## Architecture
+
+```
 User uploads PDF/TXT
-│
-▼
+        │
+        ▼
 Document Processing Pipeline
-PyMuPDF → Text chunking → Embeddings → ChromaDB
-│
-▼
+  PyMuPDF → Text chunking → Embeddings → ChromaDB
+        │
+        ▼
 LangGraph Self-Healing Agent
-┌──────────────────────────────────┐
-│ 1. Retrieve                      │
-│    Top-K chunks from ChromaDB    │
-│           │                      │
-│ 2. Generate                      │
-│    Groq Llama 3.3 70B            │
-│           │                      │
-│ 3. Critique                      │
-│    Hallucination check           │
-│    Grounding verification        │
-│           │                      │
-│ 4a. PASS → return answer         │
-│ 4b. FAIL → reformulate query     │
-│           → retry (max 2x)       │
-│ 4c. MAX RETRIES → graceful       │
-│           fallback               │
-└──────────────────────────────────┘
-│
-▼
+  ┌──────────────────────────────────┐
+  │ 1. Retrieve                      │
+  │    Top-K chunks from ChromaDB    │
+  │ 2. Generate                      │
+  │    Groq Llama 3.3 70B            │
+  │ 3. Critique                      │
+  │    Hallucination + grounding     │
+  │ 4a. PASS → return answer         │
+  │ 4b. FAIL → reformulate + retry   │
+  │ 4c. MAX RETRIES → fallback       │
+  └──────────────────────────────────┘
+        │
+        ▼
 React Frontend
-Chat UI + confidence scores + sources
+  Chat UI + confidence scores + sources
+```
 
 ---
 
-## ✨ Features
+## Features
 
 - 🧠 **Critic agent** — evaluates every answer for hallucination
 - 🔄 **Query reformulation** — rewrites the question if retrieval fails
-- 📊 **Confidence scoring** — shows how confident the answer is (0-100%)
+- 📊 **Confidence scoring** — 0-100% confidence per answer
 - 📎 **Source transparency** — shows which document chunks were used
 - ⚠️ **Graceful fallback** — says "I don't know" instead of making things up
 - 💬 **Session memory** — remembers conversation context
-- 📄 **PDF + TXT support** — drag and drop document upload
+- 📄 **PDF + TXT support** — drag and drop upload
 - 🐳 **Dockerized** — one command to run everything
 - 🔌 **REST API** — full FastAPI backend with Swagger docs
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 |---|---|
@@ -88,13 +85,13 @@ Chat UI + confidence scores + sources
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 - Python 3.11
 - Node.js 20+
 - Docker Desktop
-- Groq API Key (free at https://console.groq.com)
+- Groq API Key — free at https://console.groq.com
 
 ### 1. Clone
 ```bash
@@ -135,7 +132,7 @@ npm run dev
 
 ---
 
-## 🔌 API Endpoints
+## API Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -143,7 +140,7 @@ npm run dev
 | GET | `/health` | Health check |
 | POST | `/documents/upload` | Upload a document |
 | GET | `/documents` | List all documents |
-| GET | `/documents/{id}` | Get document info |
+| GET | `/documents/{id}` | Get document details |
 | DELETE | `/documents/{id}` | Delete document |
 | POST | `/chat` | Ask a question |
 | GET | `/chat/{session_id}/history` | Get chat history |
@@ -151,82 +148,82 @@ npm run dev
 
 ---
 
-## 🧠 Agent Design
+## Agent Design
 
-### LangGraph Graph
+The LangGraph graph uses conditional edges:
+
+```
 retrieve → generate → critique
-│
-┌───────────┴───────────┐
-passed                  failed
-│                       │
-finalize            retry_count < 2?
-│         │
-reformulate  fallback
-│
-retrieve (retry)
-
-### Critique Criteria
-The critic evaluates each answer on:
-1. **Grounding** — is every claim supported by retrieved chunks?
-2. **Relevance** — does the answer actually address the question?
-3. **Specificity** — is the answer detailed enough to be useful?
+                          │
+              ┌───────────┴──────────┐
+           passed                 failed
+              │                      │
+           finalize          retry_count < 2?
+                              │            │
+                          reformulate   fallback
+                              │
+                           retrieve
+```
 
 ### Confidence Scores
 - 🟢 80%+ — high confidence, well grounded
-- 🟡 50-79% — moderate confidence, some uncertainty
-- 🔴 <50% — low confidence, answer may be incomplete
+- 🟡 50–79% — moderate confidence
+- 🔴 <50% — low confidence, may be incomplete
 
 ---
 
-## 📁 Project Structure
+## Project Structure
+
+```
 rag-self-healing/
 ├── src/
 │   ├── agent/
-│   │   └── rag_agent.py       # LangGraph self-healing agent
+│   │   └── rag_agent.py        # LangGraph self-healing agent
 │   ├── api/
-│   │   └── main.py            # FastAPI backend
+│   │   └── main.py             # FastAPI backend
 │   ├── pipeline/
-│   │   └── processor.py       # PDF/text processing
+│   │   └── processor.py        # PDF/text processing & chunking
 │   └── vector_store/
-│       └── store.py           # ChromaDB operations
+│       └── store.py            # ChromaDB vector operations
 ├── frontend/
 │   └── src/
-│       └── App.jsx            # React chat UI
+│       └── App.jsx             # React chat UI
 ├── tests/
-│   └── test_api.py
-├── data/                      # uploads + chroma_db (gitignored)
+│   └── test_api.py             # 8 passing tests
+├── data/                       # uploads + chroma_db (gitignored)
 ├── docker-compose.yml
 ├── dockerfile
 ├── dockerfile.frontend
 ├── requirements.txt
 └── README.md
+```
 
 ---
 
-## ⚠️ Limitations
+## Limitations
 
-- In-memory document store — lost on restart (Redis planned)
-- ChromaDB stored locally — not shared across containers without volume
+- Document metadata stored in memory — lost on API restart
+- ChromaDB stored locally — not shared across containers without volume mount
 - Groq free tier has rate limits
-- Large PDFs may take time to process
+- Large PDFs may take time to chunk and embed
 
-## 🔮 Roadmap
+## Roadmap
 
 - [ ] Redis for persistent document metadata
-- [ ] Multi-document chat (ask across multiple docs)
+- [ ] Multi-document chat
 - [ ] Streaming responses via WebSocket
-- [ ] Re-ranking retrieved chunks
-- [ ] Evaluation metrics (RAGAS)
+- [ ] Re-ranking retrieved chunks with cross-encoder
+- [ ] RAGAS evaluation metrics
 - [ ] Authentication
 
 ---
 
-## 🤖 AI Tools Used
+## AI Tools Used
 
 Claude (Anthropic) assisted with architecture design, agent logic, and documentation. All pipeline implementation, API integration, and frontend were built and verified manually.
 
 ---
 
-## 📄 License
+## License
 
 MIT License
